@@ -12,6 +12,7 @@ export interface Instr {
   ind: boolean // LDR/STR in [Rn] or [Rn+offset] form
   line: number
   text: string
+  word: number // its encoded word, used to spot instructions edited in memory
 }
 
 export interface AsmError {
@@ -40,6 +41,10 @@ export interface CpuState {
   mbr: number
   steps: number
   message: string
+  input: number[]
+  output: string
+  waiting: boolean
+  byteMode: boolean
 }
 
 const CONDS: Record<string, number> = {
@@ -79,7 +84,7 @@ export function assemble(source: string): Program {
     const fail = (message: string) => errors.push({ line, message })
     const warn = (message: string) => warnings.push({ line, message })
     const mk = (op: string, text: string): Instr => ({
-      op, cond: 14, rd: 0, rn: 0, rm: 0, imm: 0, hasImm: false, ind: false, line, text,
+      op, cond: 14, rd: 0, rn: 0, rm: 0, imm: 0, hasImm: false, ind: false, line, text, word: 0,
     })
 
     // Anything after a / is a comment. We also accept ; but warn about it.
@@ -195,6 +200,15 @@ export function assemble(source: string): Program {
         ins.rd = reg(args[0])
         ref(args[1])
       }
+    } else if (mn === 'INP' || mn === 'OUT') {
+      if (args.length < 1 || args.length > 2) fail(`${mn} needs a register and an optional device number`)
+      else {
+        ins.rd = reg(args[0])
+        const d = args[1] === undefined ? (mn === 'INP' ? 2 : 4) : parseNum(args[1])
+        const known = mn === 'INP' ? [2, 8] : [4, 5, 6, 7, 8]
+        if (Number.isNaN(d) || !known.includes(d)) fail(`${mn} device ${args[1]} is not supported yet (use ${known.join(', ')})`)
+        else ins.imm = d
+      }
     } else if (b) {
       ins.op = 'B'
       ins.cond = b[1] ? CONDS[b[1]] : 14
@@ -213,12 +227,19 @@ export function assemble(source: string): Program {
     else f.ins.imm = t
   }
   errors.sort((x, y) => x.line - y.line)
-  return { instrs, words: instrs.map(encode), errors, warnings }
+  const words = instrs.map(encode)
+  instrs.forEach((ins, i) => {
+    ins.word = words[i]
+  })
+  return { instrs, words, errors, warnings }
 }
 
 function encode(ins: Instr, idx: number): number {
   if (ins.op === 'DAT') return ins.imm >>> 0
   if (ins.op === 'HALT') return 0xef000000
+  if (ins.op === 'INP' || ins.op === 'OUT') {
+    return (0xef000000 | ((ins.op === 'INP' ? 1 : 2) << 16) | (ins.rd << 12) | ins.imm) >>> 0
+  }
   if (ins.op === 'B') {
     // His page shows GT and LT with the two codes swapped compared with the ARM manual.
     const cond = ins.cond === 12 ? 11 : ins.cond === 11 ? 12 : ins.cond
@@ -251,6 +272,67 @@ function encode(ins: Instr, idx: number): number {
   )
 }
 
+const OPS: Record<number, string> = { 0: 'AND', 1: 'EOR', 2: 'SUB', 4: 'ADD', 10: 'CMP', 12: 'ORR', 13: 'MOV', 15: 'MVN' }
+
+// Turns a word found in memory back into an instruction (the reverse of encode).
+export function decode(w: number, idx: number): Instr | null {
+  const mk = (op: string, f: Partial<Instr>): Instr => ({
+    op, cond: 14, rd: 0, rn: 0, rm: 0, imm: 0, hasImm: false, ind: false, line: 0, text: op, word: w, ...f,
+  })
+  const ok = (i: Instr) => (i.rd > 12 || i.rn > 12 || i.rm > 12 ? null : i)
+  const bits = (hi: number, lo: number) => (w >>> lo) & ((1 << (hi - lo + 1)) - 1)
+  const cond = bits(31, 28)
+  if (w === 0xef000000) return mk('HALT', {})
+  if (bits(31, 24) === 0xef) {
+    const kind = bits(23, 16)
+    if (kind !== 1 && kind !== 2) return null
+    return ok(mk(kind === 1 ? 'INP' : 'OUT', { rd: bits(15, 12), imm: bits(11, 0) }))
+  }
+  if (bits(27, 25) === 5) {
+    if (cond === 15) return null
+    let off = bits(23, 0)
+    if (off & 0x800000) off -= 0x1000000
+    const c = cond === 12 ? 11 : cond === 11 ? 12 : cond
+    return mk('B', { cond: c, imm: idx + 2 + off })
+  }
+  if (bits(27, 26) === 1) {
+    const up = bits(23, 23)
+    const rn = bits(19, 16)
+    const rd = bits(15, 12)
+    const off = bits(11, 0)
+    if (cond !== 14 || bits(25, 25) || !bits(24, 24) || bits(22, 21)) return null
+    const op = bits(20, 20) ? 'LDR' : 'STR'
+    if (rn === 15) {
+      const byteAddr = idx * 4 + 8 + (up ? off : -off)
+      if (byteAddr < 0 || byteAddr % 4) return null
+      return ok(mk(op, { rd, imm: byteAddr / 4 }))
+    }
+    if (off % 4) return null
+    return ok(mk(op, { rd, rn, ind: true, imm: up ? off / 4 : -off / 4 }))
+  }
+  if (bits(27, 26) === 0) {
+    const op = OPS[bits(24, 21)]
+    const rn = bits(19, 16)
+    const rd = bits(15, 12)
+    const o2 = bits(11, 0)
+    if (cond !== 14 || !op || bits(20, 20) !== (op === 'CMP' ? 1 : 0)) return null
+    const isMove = op === 'MOV' || op === 'MVN'
+    const base = { rn: isMove ? 0 : rn, rd: op === 'CMP' ? 0 : rd }
+    if (bits(25, 25)) {
+      const r = 2 * bits(11, 8)
+      const v = o2 & 0xff
+      return ok(mk(op, { ...base, hasImm: true, imm: r ? ((v >>> r) | (v << (32 - r))) >>> 0 : v }))
+    }
+    if (o2 >>> 4 === 0) return ok(mk(op, { ...base, rm: bits(3, 0) }))
+    if (op !== 'MOV' || bits(6, 5) > 1) return null
+    const shift = bits(6, 5) ? 'LSR' : 'LSL'
+    if (bits(4, 4) === 0) return ok(mk(shift, { rd, rn: bits(3, 0), hasImm: true, imm: bits(11, 7) }))
+    if (bits(7, 7)) return null
+    return ok(mk(shift, { rd, rn: bits(3, 0), rm: bits(11, 8) }))
+  }
+  return null
+}
+
 export function createState(words: number[]): CpuState {
   const mem = new Uint32Array(MEM_WORDS)
   words.forEach((w, i) => {
@@ -259,11 +341,12 @@ export function createState(words: number[]): CpuState {
   return {
     regs: new Array<number>(13).fill(0), pc: 0, n: false, z: false, c: false, v: false,
     mem, halted: false, cir: 0, mar: 0, mbr: 0, steps: 0, message: '',
+    input: [], output: '', waiting: false, byteMode: false,
   }
 }
 
 export function cloneState(s: CpuState): CpuState {
-  return { ...s, regs: [...s.regs], mem: s.mem.slice() }
+  return { ...s, regs: [...s.regs], mem: s.mem.slice(), input: [...s.input] }
 }
 
 export const flagString = (s: CpuState) => `${+s.n}${+s.z}${+s.c}${+s.v}`
@@ -289,17 +372,20 @@ function passes(cond: number, s: CpuState): boolean {
 }
 
 export function step(prog: Instr[], s: CpuState): void {
-  const ins = prog[s.pc]
+  const word = s.mem[s.pc] ?? 0
+  const known = prog[s.pc]
+  // Run what is in memory: use the assembled instruction if its word is unchanged, otherwise decode the word.
+  const ins = known && known.op !== 'DAT' && known.word === word ? known : decode(word, s.pc)
   s.mar = s.pc
-  s.cir = s.mbr = s.mem[s.pc] ?? 0
+  s.cir = s.mbr = word
   s.pc += 1
   s.steps += 1
-  if (!ins || ins.op === 'DAT') {
+  if (!ins) {
     s.halted = true
     s.message = `Error: Bad instruction at address ${s.mar}. Add HALT before your data, or at the end of the program.`
     return
   }
-  s.message = `Line ${ins.line}: ${ins.text}`
+  s.message = ins.line ? `Line ${ins.line}: ${ins.text}` : `Address ${s.mar}: ${ins.op} (an instruction changed in memory)`
   if (!passes(ins.cond, s)) return
   const a = s.regs[ins.rn]
   const b = ins.hasImm ? ins.imm >>> 0 : s.regs[ins.rm]
@@ -327,7 +413,8 @@ export function step(prog: Instr[], s: CpuState): void {
     case 'B': s.pc = ins.imm; break
     case 'LDR':
     case 'STR': {
-      const addr = ins.ind ? s.regs[ins.rn] + ins.imm : ins.imm
+      const base = s.byteMode ? s.regs[ins.rn] >>> 2 : s.regs[ins.rn]
+      const addr = ins.ind ? base + ins.imm : ins.imm
       if (addr < 0 || addr >= MEM_WORDS) {
         s.halted = true
         s.message = `Error: line ${ins.line} uses address ${addr}, outside memory (0 to ${MEM_WORDS - 1})`
@@ -335,7 +422,38 @@ export function step(prog: Instr[], s: CpuState): void {
       else {
         s.mem[addr] = s.regs[ins.rd]
         const target = prog[addr]
-        if (target && target.op !== 'DAT') s.message += ' (warning: this overwrote an instruction)'
+        if (target && target.op !== 'DAT') s.message += ' (note: this changed an instruction in memory)'
+      }
+      break
+    }
+    case 'INP':
+      if (ins.imm === 8) set(Math.floor(Math.random() * 2 ** 32))
+      else if (s.input.length) set(s.input.shift() ?? 0)
+      else {
+        s.waiting = true
+        s.pc -= 1
+        s.steps -= 1
+        s.message = 'Waiting for input: type a number in the Input box and press Enter.'
+      }
+      break
+    case 'OUT': {
+      const v = s.regs[ins.rd]
+      if (ins.imm === 4) s.output += `${v | 0} `
+      else if (ins.imm === 5) s.output += `${v} `
+      else if (ins.imm === 6) s.output += `0x${v.toString(16)} `
+      else if (ins.imm === 7) s.output += String.fromCharCode(v & 0xff)
+      else {
+        // Device 8: null-terminated string, four characters per word, lowest byte first.
+        let a = v
+        let end = false
+        while (!end && a < MEM_WORDS) {
+          for (let k = 0; k < 4 && !end; k++) {
+            const ch = (s.mem[a] >>> (8 * k)) & 0xff
+            if (ch === 0) end = true
+            else s.output += String.fromCharCode(ch)
+          }
+          a++
+        }
       }
       break
     }
@@ -347,8 +465,8 @@ export function step(prog: Instr[], s: CpuState): void {
 }
 
 export function run(prog: Instr[], s: CpuState): void {
-  while (!s.halted && s.steps < STEP_LIMIT) step(prog, s)
-  if (!s.halted) {
+  while (!s.halted && !s.waiting && s.steps < STEP_LIMIT) step(prog, s)
+  if (!s.halted && !s.waiting) {
     s.halted = true
     s.message = `Stopped after ${STEP_LIMIT.toLocaleString()} steps. Check for an infinite loop.`
   }
