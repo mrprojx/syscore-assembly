@@ -1,0 +1,179 @@
+.lab {
+  max-width: 1440px;
+  margin: 0 auto;
+  padding: 24px 40px 40px;
+}
+
+.lab-header {
+  display: flex;
+  align-items: baseline;
+  gap: 20px;
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--rule);
+}
+
+.lab-header a {
+  font-weight: 650;
+}
+
+.lab-header h1 {
+  max-width: none;
+  margin: 0;
+  font-size: 24px;
+  letter-spacing: 0;
+}
+
+.lab-grid {
+  display: grid;
+  grid-template-columns: 360px 300px minmax(0, 1fr);
+  gap: 20px;
+  margin-top: 20px;
+  align-items: start;
+}
+
+.panel {
+  padding: 16px;
+  border: 1px solid var(--rule);
+  border-radius: 6px;
+  background: var(--panel);
+}
+
+.panel h2 {
+  margin: 0 0 12px;
+  font-size: 17px;
+  font-weight: 650;
+}
+
+.panel h2 small {
+  margin-left: 8px;
+  color: var(--muted);
+  font-size: 14px;
+  font-weight: 400;
+}
+
+.code textarea {
+  width: 100%;
+  height: 420px;
+  padding: 10px;
+  border: 1px solid var(--rule);
+  border-radius: 4px;
+  background: #fff;
+  color: var(--ink);
+  font: 15px/1.6 var(--mono);
+  resize: vertical;
+}
+
+.buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.lab button,
+.lab select {
+  padding: 7px 14px;
+  border: 1px solid var(--accent);
+  border-radius: 4px;
+  background: #fff;
+  color: var(--accent);
+  font: inherit;
+  font-size: 15px;
+  cursor: pointer;
+}
+
+.lab button.primary {
+  background: var(--accent);
+  color: #fff;
+}
+
+.lab button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.msg {
+  min-height: 3.2em;
+  margin: 14px 0 0;
+  padding: 10px 12px;
+  border-left: 4px solid var(--accent);
+  background: var(--ground);
+  font-size: 15px;
+}
+
+.msg.error {
+  border-color: #b3261e;
+  color: #8c1d18;
+}
+
+.regs-list,
+.internals {
+  margin: 0;
+  font: 15px var(--mono);
+}
+
+.regs-list div {
+  display: flex;
+  justify-content: space-between;
+  padding: 2px 0;
+  border-bottom: 1px solid var(--ground);
+}
+
+.regs-list dt,
+.internals dt {
+  color: var(--muted);
+}
+
+.regs-list dd,
+.internals dd {
+  margin: 0;
+}
+
+.internals {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px 16px;
+  margin-top: 14px;
+}
+
+.internals div {
+  display: flex;
+  justify-content: space-between;
+}
+
+.memory .scroll {
+  max-height: calc(100vh - 190px);
+  overflow: auto;
+}
+
+.mem-row {
+  display: grid;
+  grid-template-columns: 36px repeat(5, minmax(0, 1fr));
+  gap: 4px;
+  font: 14px var(--mono);
+}
+
+.mem-row b {
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.mem-row span {
+  padding: 1px 4px;
+  border-radius: 3px;
+  overflow: hidden;
+}
+
+.mem-row span.pc {
+  background: #f4c7cf;
+}
+
+.mem-head {
+  position: sticky;
+  top: 0;
+  background: var(--panel);
+}
+
+.scroll.binary .mem-row {
+  font-size: 10px;
+}

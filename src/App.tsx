@@ -1,6 +1,8 @@
-import { useState } from 'react'
 
-type Status = 'In development' | 'Coming soon'
+import { useEffect, useState } from 'react'
+import AqaLab from './aqa/AqaLab'
+
+type Status = 'Beta' | 'Coming soon'
 
 interface Architecture {
   name: string
@@ -12,7 +14,7 @@ const architectures: Architecture[] = [
   {
     name: 'AQA assembly',
     description: 'The A-level instruction set, built to follow the specification.',
-    status: 'In development',
+    status: 'Beta',
   },
   {
     name: 'Little Man Computer',
@@ -66,6 +68,13 @@ const sampleResult: { label: string; value: number }[] = [
 
 function App() {
   const [bannerDismissed, setBannerDismissed] = useState(false)
+  const [route, setRoute] = useState(window.location.hash)
+  useEffect(() => {
+    const onChange = () => setRoute(window.location.hash)
+    window.addEventListener('hashchange', onChange)
+    return () => window.removeEventListener('hashchange', onChange)
+  }, [])
+  if (route === '#/aqa') return <AqaLab />
 
   return (
     <>
@@ -136,11 +145,11 @@ function App() {
               <tbody>
                 {architectures.map((arch) => (
                   <tr key={arch.name}>
-                    <th scope="row">{arch.name}</th>
+                    <th scope="row">{arch.status === 'Beta' ? <a href="#/aqa">{arch.name}</a> : arch.name}</th>
                     <td>{arch.description}</td>
                     <td
                       className={
-                        arch.status === 'In development' ? 'active' : 'planned'
+                        arch.status === 'Beta' ? 'active' : 'planned'
                       }
                     >
                       {arch.status}
